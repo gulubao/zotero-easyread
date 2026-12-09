@@ -11,11 +11,14 @@ This repository is based on [apple5089/zotero-easyread](https://github.com/apple
 - Right-click a Zotero item or PDF to read it in EasyRead. Full SHA-256 deduplication reuses an existing paper.
 - Send up to 20 papers at once without automatically translating them.
 - Copy paper notes, highlights, comments, questions, original PDF page numbers, English paragraph context, and saved sidebar AI answers into a child note.
+- The same command writes each highlight as a native Zotero PDF highlight. A highlight on the translation marks the whole matching English sentence; one on the original text is marked as is. Colours carry over, and the annotation comment holds the translated quote and your note. It can be turned off in settings.
 - Reuse unchanged notes. Preserve manually edited Zotero notes and create a new managed version on the next sync.
 - Reopen the corresponding paper and paragraph through saved links, using EasyRead 1.3.1+'s official `easyread://open` desktop entry.
 - Discover EasyRead's local service port automatically.
 
-Sync is **manual and one-way, EasyRead → Zotero**. It does not create native Zotero PDF annotations, merge arbitrary edits in both applications, or copy full AI chat histories. Translation and questions use the models and costs configured in EasyRead.
+Sync is **manual and one-way, EasyRead → Zotero**. It does not merge arbitrary edits in both applications or copy full AI chat histories. Translation and questions use the models and costs configured in EasyRead.
+
+**How PDF highlights are placed.** Sentences are matched through EasyRead's own sentence alignment (`sents` in `paper.json`), the same one EasyRead uses to mirror a highlight onto the other language. When a paragraph has no alignment or its translation was edited, sentences are paired in order if both languages have the same count; otherwise the whole paragraph is marked and the comment says so. The English sentence is located among the characters EasyRead extracted from the PDF by comparing letters and digits, so formulas, ligatures and line breaks do not get in the way. A highlight whose text cannot be found (for example on a scanned page) gets no annotation; sync lists it, and it stays in the note. On later syncs, unchanged highlights are left alone, recoloured or re-annotated ones are updated, and highlights deleted in EasyRead remove their annotation. An annotation you changed in Zotero (comment, colour, position, tags) is never overwritten or removed, and one you deleted in Zotero is not recreated unless its EasyRead highlight changes afterwards.
 
 ## Building the XPI
 
@@ -51,7 +54,7 @@ PDFs must be downloaded locally and at most 200 MB. A regular item uses its pref
 
 Association state is stored in the Zotero profile (`zotero-easyread.json`), startup state in `zotero-easyread-status.json`. Do not publish runtime data or model credentials.
 
-The plugin uses the API v1, PDF fingerprint, and reading data schema documented by [EasyRead](https://github.com/Edwardxlai/easyread/blob/main/docs/api.md), plus Zotero's MenuManager and settings pane APIs. Replacing a PDF's content links the new version and keeps notes from the old one; an unknown API version asks you to update the plugin. Zotero 10 and later refuse a plugin whose manifest has no `update_url`, and the dialog only says it may be incompatible with this version of Zotero. The URL points at `update.json` on Releases; that file is not published, so the plugin does not upgrade itself. Download new versions from Releases and reinstall.
+The plugin uses the API v1, PDF fingerprint, and reading data schema documented by [EasyRead](https://github.com/Edwardxlai/easyread/blob/main/docs/api.md), plus Zotero's MenuManager and settings pane APIs. PDF highlights also read the per-character coordinates EasyRead's reader uses, `/p/<id>/extract/page-NNN.chars.json`. They are not part of the documented API v1 and may break with a future EasyRead; that would affect highlights only, and notes would still sync. Replacing a PDF's content links the new version and keeps notes from the old one; an unknown API version asks you to update the plugin. Zotero 10 and later refuse a plugin whose manifest has no `update_url`, and the dialog only says it may be incompatible with this version of Zotero. The URL points at `update.json` on Releases; that file is not published, so the plugin does not upgrade itself. Download new versions from Releases and reinstall.
 
 ## License
 

@@ -11,11 +11,14 @@
 - 右键“用 EasyRead 阅读”：首次导入；同一 PDF 按完整 SHA-256 去重。
 - 多选“发送到 EasyRead（批量，先不翻译）”：每批最多 20 篇。
 - 右键“同步 EasyRead 阅读笔记”：整篇心得、划线、批注、问题、原 PDF 页序号、段落英文和保存到页边的 AI 回答，写入文献的专属子笔记。
+- 同一操作把每条划线写成 Zotero PDF 原文高亮。划在译文上的，标出对应的整句英文；划在原文上的，按原样标出。颜色沿用，高亮评论里附译文划线和批注。可在设置中关闭。
 - 同步内容不变时复用笔记。在 Zotero 手动编辑专属笔记后，保留该版本并创建新的受管理版本。
 - “返回 EasyRead”链接可打开同一 PDF，并通过 EasyRead 1.3.1+ 的官方 `easyread://open` 入口在桌面版定位段落。
 - 自动发现本机服务端口，无需固定端口或云端中转。
 
-同步是 **手动、单向 EasyRead → Zotero**。不创建 Zotero PDF 原文高亮，不合并两边任意修改，不同步完整 AI 聊天记录。翻译与问答沿用 EasyRead 中配置的模型及其费用规则。
+同步是 **手动、单向 EasyRead → Zotero**。不合并两边任意修改，不同步完整 AI 聊天记录。翻译与问答沿用 EasyRead 中配置的模型及其费用规则。
+
+**PDF 高亮的对应规则。** 句子对应用 EasyRead 自己的中英句子对齐（`paper.json` 的 `sents`），与 EasyRead 阅读页里另一侧的同步虚线一致。段落没有这份对齐、或译文改过时，两边句数相同就按顺序配对；句数不同则标出整段，并在评论里注明。英文句子在 PDF 上的位置取自 EasyRead 提取的逐字坐标，再按字母和数字比对，公式、连字和断行不影响定位。找不到原文的划线（如扫描页）不建高亮，同步结束时列出，内容仍在笔记里。再次同步时：EasyRead 里没变的高亮不动；改了颜色或批注的更新；删掉的划线删除对应高亮。在 Zotero 改过的高亮（评论、颜色、位置、标签）不再覆盖或删除；在 Zotero 删掉的高亮不会补回，除非 EasyRead 里那条划线之后又改过。
 
 ## 生成 XPI
 
@@ -51,7 +54,7 @@ PDF 必须已下载到本机，最大 200 MB。文献包含多个 PDF 时默认�
 
 关联记录保存在 Zotero 配置目录的 `zotero-easyread.json`；启动状态在 `zotero-easyread-status.json`。请勿公开这些运行数据或模型配置。
 
-当前使用 [EasyRead 文档](https://github.com/Edwardxlai/easyread/blob/main/docs/api.md)中的 API v1、PDF 指纹和阅读数据结构，以及 Zotero MenuManager 与设置页接口。PDF 内容替换后会关联新版本，保留旧版本笔记；未知 API 版本会明确提示更新插件。Zotero 10 及以上要求清单里有 `update_url`，否则安装会被拒绝，并显示“可能无法与该版本的 Zotero 兼容”。该地址指向 Releases 上的 `update.json`，目前没有发布这个文件，所以不会自动升级；新版本请到 Releases 下载后重新安装。
+当前使用 [EasyRead 文档](https://github.com/Edwardxlai/easyread/blob/main/docs/api.md)中的 API v1、PDF 指纹和阅读数据结构，以及 Zotero MenuManager 与设置页接口。PDF 高亮另外读取 EasyRead 阅读页使用的逐字坐标 `/p/<id>/extract/page-NNN.chars.json`，这不在 API v1 文档之内，EasyRead 改动后可能失效；失效时只影响高亮，笔记照常同步。PDF 内容替换后会关联新版本，保留旧版本笔记；未知 API 版本会明确提示更新插件。Zotero 10 及以上要求清单里有 `update_url`，否则安装会被拒绝，并显示“可能无法与该版本的 Zotero 兼容”。该地址指向 Releases 上的 `update.json`，目前没有发布这个文件，所以不会自动升级；新版本请到 Releases 下载后重新安装。
 
 ## 许可证
 
