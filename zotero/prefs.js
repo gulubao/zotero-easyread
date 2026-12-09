@@ -4,3 +4,4 @@ pref("extensions.zotero-easyread.home", "");
 pref("extensions.zotero-easyread.translate", true);
 pref("extensions.zotero-easyread.includeAI", true);
 pref("extensions.zotero-easyread.englishContext", true);
+pref("extensions.zotero-easyread.annotations", true);

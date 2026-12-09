@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
   "name": "Zotero → EasyRead",
-  "version": "0.3.1",
-  "description": "右键用 EasyRead 阅读 PDF，将划线、笔记和保存的 AI 回答回写到 Zotero。支持 macOS、Windows 与 Ubuntu。",
+  "version": "0.4.0",
+  "description": "右键用 EasyRead 阅读 PDF，将划线、笔记和保存的 AI 回答回写到 Zotero，并把划线同步为 PDF 高亮。支持 macOS、Windows 与 Ubuntu。",
   "author": "apple5089",
   "applications": {"zotero": {
     "id": "zotero-easyread@local.research",

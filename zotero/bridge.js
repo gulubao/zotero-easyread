@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 var ZoteroEasyRead = {
   pluginID: "zotero-easyread@local.research",
-  version: "0.3.1",
+  version: "0.4.0",
   menus: [],
   busy: false,
   prefs: "extensions.zotero-easyread.",
@@ -45,6 +45,7 @@ var ZoteroEasyRead = {
     this.alive = true;
     this.registry = await IOUtils.exists(this.registryPath()) ? await this.readJSON(this.registryPath()) : {schema:1,attachments:{},notes:{}};
     if (this.registry.schema !== 1 || !this.registry.attachments || !this.registry.notes) throw new Error("EasyRead 关联记录格式不兼容。");
+    this.registry.annotations ||= {};
     const menu = (label, action, needsSelection = true) => ({
       menuType: "menuitem",
       onShowing: (_event, context) => {
@@ -406,6 +407,63 @@ var ZoteroEasyRead = {
     await this.writeJSON(this.registryPath(), this.registry);
     return {changed:true,preserved};
   },
+  // Characters EasyRead extracted from one PDF page; a page it has not extracted has none.
+  async pageChars(conn, id, page) {
+    if (!EasyReadCore.validBase(conn.url) || !EasyReadCore.validID(id) || !Number.isInteger(page) || page < 1) throw new Error("无效的 EasyRead 页面。");
+    const url = `${conn.url}/p/${id}/extract/page-${String(page).padStart(3, "0")}.chars.json`;
+    try {
+      const response = await Zotero.HTTP.request("GET", url, {responseType:"json",timeout:60000,followRedirects:false,errorDelayMax:0,logBodyLength:0});
+      return Array.isArray(response.response) ? response.response : [];
+    } catch (error) {
+      if (error.status === 404) return [];
+      throw new Error(`无法读取 EasyRead 第 ${page} 页文字（${error.status || error.message || "连接失败"}）。`);
+    }
+  },
+  // What a person can change on an annotation. Zotero's reader may rewrite the page label and sort index itself.
+  annotationState(item) {
+    let position = {};
+    try { position = JSON.parse(item.annotationPosition || "{}"); } catch (_) {}
+    return {type:item.annotationType,text:item.annotationText || "",comment:item.annotationComment || "",color:item.annotationColor || "",
+      position,tags:item.getTags().map(t => t.tag).sort()};
+  },
+  annotationHash(item) { return this.hashHTML(JSON.stringify(this.annotationState(item))); },
+  /* Mirror EasyRead highlights as Zotero PDF highlights, one per highlight (one per paragraph for a highlight across
+     paragraphs). An annotation edited in Zotero is left alone; one whose EasyRead highlight was deleted is removed. */
+  async saveHighlights(file, mapping, state, conn) {
+    const result = {created:0,updated:0,removed:0,preserved:0,failed:[]};
+    if (!Zotero.Libraries.get(file.libraryID).editable) throw new Error("该 Zotero 文献库为只读，不能写入高亮。");
+    const layout = (await this.request(conn, `/api/p/${mapping.id}/part/layout`))?.data || {};
+    const chars = new Map();
+    for (const page of EasyReadCore.highlightPages(state.reader, layout)) chars.set(page, await this.pageChars(conn, mapping.id, page));
+    const {items, failed} = EasyReadCore.highlights(state, layout, chars);
+    result.failed = failed;
+    const prefix = `${file.libraryID}:${file.attachmentKey}:${mapping.sha256}:`;
+    const live = new Set(EasyReadCore.highlightParts(state.reader).map(p => p.id));
+    const current = async record => {
+      const item = record?.key ? await Zotero.Items.getByLibraryAndKeyAsync(file.libraryID, record.key) : null;
+      return item && item.isAnnotation() && !item.deleted && item.parentID === file.attachment.id ? item : null;
+    };
+    for (const {id, json} of items) {
+      const mapKey = prefix + id, record = this.registry.annotations[mapKey];
+      const sourceHash = this.hashHTML(JSON.stringify(json));
+      const item = await current(record);
+      if (item && this.annotationHash(item) !== record.hash) { result.preserved++; continue; }
+      // Unchanged, or deleted in Zotero while the EasyRead highlight stayed the same.
+      if (record && sourceHash === record.sourceHash) continue;
+      const key = item ? item.key : Zotero.DataObjectUtilities.generateKey();
+      const saved = await Zotero.Annotations.saveFromJSON(file.attachment, {...json, key});
+      this.registry.annotations[mapKey] = {key, hash:this.annotationHash(saved), sourceHash, id:mapping.id, updated:new Date().toISOString()};
+      item ? result.updated++ : result.created++;
+    }
+    for (const [mapKey, record] of Object.entries(this.registry.annotations)) {
+      if (!mapKey.startsWith(prefix) || live.has(mapKey.slice(prefix.length))) continue;
+      const item = await current(record);
+      if (item && this.annotationHash(item) === record.hash) { await item.eraseTx(); result.removed++; }
+      delete this.registry.annotations[mapKey];
+    }
+    await this.writeJSON(this.registryPath(), this.registry);
+    return result;
+  },
   async readingState(conn,id) {
     const parts = ["paper","reader",...(this.pref("includeAI",true) ? ["discussion"] : [])];
     const responses = await Promise.all(parts.map(part => this.request(conn,`/api/p/${id}/part/${part}`)));
@@ -414,6 +472,7 @@ var ZoteroEasyRead = {
   async sync(files) {
     const conn = await this.connect();
     let changed = 0, preserved = 0; const failures = [], seen = new Set();
+    const marks = {created:0,updated:0,removed:0,preserved:0,failed:[]}, withMarks = this.pref("annotations", true);
     for (const file of files) {
       try {
         const {sha256} = await this.fingerprint(file);
@@ -426,13 +485,26 @@ var ZoteroEasyRead = {
         if (state.paper?.meta?.source_sha256 !== sha256) throw new Error("PDF 指纹不一致，已停止回写。");
         const mapping = {id,sha256};
         this.registry.attachments[file.mapKey] = {...mapping,parentKey:file.parent?.key,libraryID:file.libraryID,attachmentKey:file.attachmentKey,title:file.title};
+        // PDF highlights need no parent item, so a standalone PDF still gets them when the child note cannot be written.
+        if (withMarks) {
+          try {
+            const r = await this.saveHighlights(file,mapping,state,conn);
+            for (const k of ["created","updated","removed","preserved"]) marks[k] += r[k];
+            marks.failed.push(...r.failed.map(f => `${file.title}：“${f.quote.trim().slice(0,30)}”${f.reason}`));
+          } catch (error) { failures.push(`${file.title}（PDF 高亮）：${error.message}`); }
+        }
         const result = await this.saveNote(file,mapping,state);
         changed += Number(result.changed); preserved += Number(result.preserved);
       } catch (error) { failures.push(`${file.title}：${error.message}`); }
     }
     await this.writeJSON(this.registryPath(), this.registry);
-    if (failures.length) throw new Error(`已更新 ${changed} 份笔记${preserved ? `，保留 ${preserved} 份手动编辑版本` : ""}。以下项目未同步：\n` + failures.join("\n"));
-    return `已更新 ${changed} 份笔记，其余内容未变化${preserved ? `；保留了 ${preserved} 份手动编辑版本` : ""}。`;
+    let summary = `已更新 ${changed} 份笔记${preserved ? `，保留 ${preserved} 份手动编辑版本` : ""}`;
+    if (withMarks) {
+      summary += `；PDF 高亮新建 ${marks.created}、更新 ${marks.updated}、删除 ${marks.removed}` + (marks.preserved ? `，保留 ${marks.preserved} 条在 Zotero 改过的高亮` : "");
+      if (marks.failed.length) summary += `。${marks.failed.length} 条划线未能定位到 PDF 原文，仍保留在笔记中：\n` + marks.failed.slice(0,5).join("\n") + (marks.failed.length > 5 ? "\n……" : "");
+    }
+    if (failures.length) throw new Error(`${summary}。以下项目未同步：\n` + failures.join("\n"));
+    return `${summary}${marks.failed.length ? "" : "，其余内容未变化"}。`;
   },
   async syncAll() {
     const items = [];
