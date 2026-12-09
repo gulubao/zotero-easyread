@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 var ZoteroEasyRead = {
   pluginID: "zotero-easyread@local.research",
-  version: "0.4.0",
+  version: "0.4.1",
   menus: [],
   busy: false,
   prefs: "extensions.zotero-easyread.",
@@ -419,14 +419,31 @@ var ZoteroEasyRead = {
       throw new Error(`无法读取 EasyRead 第 ${page} 页文字（${error.status || error.message || "连接失败"}）。`);
     }
   },
-  // What a person can change on an annotation. Zotero's reader may rewrite the page label and sort index itself.
+  // What a person can change on an annotation, apart from the comment. Zotero's reader may rewrite the page label
+  // and sort index itself.
   annotationState(item) {
     let position = {};
     try { position = JSON.parse(item.annotationPosition || "{}"); } catch (_) {}
-    return {type:item.annotationType,text:item.annotationText || "",comment:item.annotationComment || "",color:item.annotationColor || "",
+    return {type:item.annotationType,text:item.annotationText || "",color:item.annotationColor || "",
       position,tags:item.getTags().map(t => t.tag).sort()};
   },
   annotationHash(item) { return this.hashHTML(JSON.stringify(this.annotationState(item))); },
+  /* Text added after the comment the plugin wrote (a translation plugin appends one) is not an edit.
+     Returns what was added ("" for nothing), or null when the annotation was edited in Zotero. */
+  appended(item, record) {
+    if (record?.comment == null || this.annotationHash(item) !== record.hash) return null;
+    const comment = item.annotationComment || "";
+    return comment.startsWith(record.comment) ? comment.slice(record.comment.length) : null;
+  },
+  // 0.4.0 hashed the comment with the rest. While the EasyRead highlight is unchanged, what it wrote is known again.
+  upgradeRecord(item, record, json, sourceHash) {
+    if (!record || record.comment != null || record.sourceHash !== sourceHash) return;
+    const s = this.annotationState(item);
+    const old = this.hashHTML(JSON.stringify({type:s.type,text:s.text,comment:json.comment,color:s.color,position:s.position,tags:s.tags}));
+    if (old === record.hash && (item.annotationComment || "").startsWith(json.comment)) {
+      record.comment = json.comment; record.hash = this.annotationHash(item);
+    }
+  },
   /* Mirror EasyRead highlights as Zotero PDF highlights, one per highlight (one per paragraph for a highlight across
      paragraphs). An annotation edited in Zotero is left alone; one whose EasyRead highlight was deleted is removed. */
   async saveHighlights(file, mapping, state, conn) {
@@ -447,18 +464,23 @@ var ZoteroEasyRead = {
       const mapKey = prefix + id, record = this.registry.annotations[mapKey];
       const sourceHash = this.hashHTML(JSON.stringify(json));
       const item = await current(record);
-      if (item && this.annotationHash(item) !== record.hash) { result.preserved++; continue; }
+      if (item) this.upgradeRecord(item, record, json, sourceHash);
+      const tail = item ? this.appended(item, record) : "";
+      if (tail === null) { result.preserved++; continue; }
       // Unchanged, or deleted in Zotero while the EasyRead highlight stayed the same.
       if (record && sourceHash === record.sourceHash) continue;
       const key = item ? item.key : Zotero.DataObjectUtilities.generateKey();
-      const saved = await Zotero.Annotations.saveFromJSON(file.attachment, {...json, key});
-      this.registry.annotations[mapKey] = {key, hash:this.annotationHash(saved), sourceHash, id:mapping.id, updated:new Date().toISOString()};
+      // An update keeps whatever was appended to the comment.
+      const saved = await Zotero.Annotations.saveFromJSON(file.attachment, {...json, key, comment:json.comment + tail});
+      const comment = saved.annotationComment || "";
+      this.registry.annotations[mapKey] = {key, hash:this.annotationHash(saved), sourceHash, id:mapping.id, updated:new Date().toISOString(),
+        comment:tail && comment.endsWith(tail) ? comment.slice(0, comment.length - tail.length) : comment};
       item ? result.updated++ : result.created++;
     }
     for (const [mapKey, record] of Object.entries(this.registry.annotations)) {
       if (!mapKey.startsWith(prefix) || live.has(mapKey.slice(prefix.length))) continue;
       const item = await current(record);
-      if (item && this.annotationHash(item) === record.hash) { await item.eraseTx(); result.removed++; }
+      if (item && this.appended(item, record) !== null) { await item.eraseTx(); result.removed++; }
       delete this.registry.annotations[mapKey];
     }
     await this.writeJSON(this.registryPath(), this.registry);
