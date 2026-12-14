@@ -54,7 +54,7 @@ PDF 必须已下载到本机，最大 200 MB。文献包含多个 PDF 时默认�
 
 关联记录保存在 Zotero 配置目录的 `zotero-easyread.json`；启动状态在 `zotero-easyread-status.json`。请勿公开这些运行数据或模型配置。
 
-当前使用 [EasyRead 文档](https://github.com/Edwardxlai/easyread/blob/main/docs/api.md)中的 API v1、PDF 指纹和阅读数据结构，以及 Zotero MenuManager 与设置页接口。PDF 高亮另外读取 EasyRead 阅读页使用的逐字坐标 `/p/<id>/extract/page-NNN.chars.json`，这不在 API v1 文档之内，EasyRead 改动后可能失效；失效时只影响高亮，笔记照常同步。PDF 内容替换后会关联新版本，保留旧版本笔记；未知 API 版本会明确提示更新插件。Zotero 10 及以上要求清单里有 `update_url`，否则安装会被拒绝，并显示“可能无法与该版本的 Zotero 兼容”。该地址指向 Releases 上的 `update.json`，目前没有发布这个文件，所以不会自动升级；新版本请到 Releases 下载后重新安装。
+当前使用 [EasyRead 文档](https://github.com/Edwardxlai/easyread/blob/main/docs/api.md)中的 API v1、PDF 指纹和阅读数据结构，以及 Zotero MenuManager 与设置页接口。PDF 高亮另外读取 EasyRead 阅读页使用的逐字坐标 `/p/<id>/extract/page-NNN.chars.json`，这不在 API v1 文档之内，EasyRead 改动后可能失效；失效时只影响高亮，笔记照常同步。PDF 内容替换后会关联新版本，保留旧版本笔记；未知 API 版本会明确提示更新插件。Zotero 10 及以上要求清单里有 `update_url`，否则安装会被拒绝，并显示“可能无法与该版本的 Zotero 兼容”。该地址指向最新 Release 上的 `update.json`，Zotero 会据此自动升级插件。每次 push 到 main 时，GitHub Actions 读取 `zotero/manifest.json` 的版本号；该版本还没有 Release 时，自动构建 XPI、生成 `update.json` 并发布，因此发新版只需升版本号并 push。
 
 ## 许可证
 
