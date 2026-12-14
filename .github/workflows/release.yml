@@ -1,0 +1,72 @@
+# 每次 push 到 main 时读取 zotero/manifest.json 的版本号;
+# 若该版本还没有 release, 就构建 xpi、生成 update.json 并发布正式 release.
+name: release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 读取版本并检查是否已发布
+        id: ver
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(python3 -c "import json;print(json.load(open('zotero/manifest.json',encoding='utf-8'))['version'])")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "v$version 已有 release, 跳过"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 构建 xpi 并生成 update.json
+        if: steps.ver.outputs.skip == 'false'
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 build.py
+          python3 - <<'EOF'
+          import hashlib, json, os
+          from pathlib import Path
+          v = os.environ['VERSION']; repo = os.environ['REPO']
+          app = json.loads(Path('zotero/manifest.json').read_text(encoding='utf-8'))['applications']['zotero']
+          xpi = Path(f'dist/zotero-easyread-{v}.xpi')
+          rng = {k: app[k] for k in ('strict_min_version', 'strict_max_version') if k in app}
+          data = {'addons': {app['id']: {'updates': [{
+              'version': v,
+              'update_link': f'https://github.com/{repo}/releases/download/v{v}/{xpi.name}',
+              'update_hash': 'sha256:' + hashlib.sha256(xpi.read_bytes()).hexdigest(),
+              'applications': {'zotero': rng},
+          }]}}}
+          Path('dist/update.json').write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
+          print(Path('dist/update.json').read_text())
+          EOF
+
+      - name: 发布 release
+        if: steps.ver.outputs.skip == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          gh release create "v$VERSION" \
+            "dist/zotero-easyread-$VERSION.xpi" dist/update.json \
+            --target "$GITHUB_SHA" \
+            --title "v$VERSION" \
+            --generate-notes \
+            --latest
